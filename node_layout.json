@@ -1,0 +1,25 @@
+{
+  "_help": "Node positions measured with a tape measure, in meters from node_0. x = along node_0 -> node_2, y = along node_0 -> node_1. heading_deg = compass direction of node_0 -> node_1 (0 = north, 90 = east). The layout follows node_0's live GPS; set anchor_lat/anchor_lon only to pin it to a fixed known point.",
+  "anchor_node": "node_0",
+  "heading_deg": 0,
+  "anchor_lat": null,
+  "anchor_lon": null,
+  "nodes": {
+    "node_0": [
+      0.0,
+      0.0
+    ],
+    "node_1": [
+      0.0,
+      2.5
+    ],
+    "node_2": [
+      3.5,
+      0.0
+    ],
+    "node_3": [
+      3.5,
+      2.5
+    ]
+  }
+}

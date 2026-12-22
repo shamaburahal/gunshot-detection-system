@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gunshot Detection — Event History</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html { color-scheme:dark; }
+  body { font-family:'Segoe UI',sans-serif; background:#0f1117; color:#e0e0e0; }
+  header { background:#1a1d27; border-bottom:1px solid #2a2d3a; padding:12px 20px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; position:sticky; top:0; }
+  h1 { font-size:16px; font-weight:600; color:#fff; }
+  #count { font-size:13px; color:#9aa0ae; }
+  .right { margin-left:auto; display:flex; gap:8px; align-items:center; }
+  a.btn, select { font:inherit; font-size:12px; background:#2a2d3a; border:none; color:#7eb8f7; padding:6px 12px; border-radius:4px; text-decoration:none; cursor:pointer; }
+  a.btn:hover { background:#2d3a5a; }
+  .wrap { overflow-x:auto; padding:16px 20px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th { text-align:left; color:#9aa0ae; font-weight:600; font-size:12px; padding:8px 10px; border-bottom:1px solid #2a2d3a; white-space:nowrap; }
+  td { padding:8px 10px; border-bottom:1px solid #22253a; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  tr:hover td { background:#1a1d27; }
+  .located { color:#4ade80; } .fallback { color:#f59e0b; } .rejected { color:#9aa0ae; }
+  button.play { background:#2a2d3a; border:none; border-radius:4px; color:#7eb8f7; padding:3px 7px; margin-right:4px; font-size:12px; cursor:pointer; }
+  button.play:hover { background:#2d3a5a; }
+  .note { padding:12px 20px 0; font-size:12px; color:#9aa0ae; }
+  #msg { padding:24px 20px; color:#9aa0ae; font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Event History</h1><span id="count"></span>
+  <span class="right">
+    <select id="filter" aria-label="Filter by type">
+      <option value="">All events</option>
+      <option value="located">Located (TDOA)</option>
+      <option value="fallback">Fallback (nearest node)</option>
+      <option value="rejected">Rejected by classifier</option>
+    </select>
+    <a class="btn" href="/history/events.csv">Download CSV</a>
+    <a class="btn" href="/">Live map</a>
+  </span>
+</header>
+<div id="msg">Loading…</div>
+<p class="note">Positions are in meters from node_0. Delay is the time from the sound to the computed result; the map refresh adds up to 2 s.</p>
+<div class="wrap"><table id="table" hidden>
+  <thead><tr>
+    <th>#</th><th>Time</th><th>Result</th><th title="Meters east of node_0">East (m)</th><th title="Meters north of node_0">North (m)</th>
+    <th>Nodes used</th><th>Fit error (m)</th><th title="Gunshot probability from the classifier">P(gunshot)</th>
+    <th title="From the sound (GPS time) to the computed result. The map refresh adds up to 2 s.">Delay (s)</th><th>Audio</th>
+  </tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script>
+const LABEL = {located:'Located', fallback:'Nearest node', rejected:'Not a gunshot'};
+const short = n => n.replace(/^node_/, '');
+const num = (v, d) => typeof v === 'number' ? v.toFixed(d) : '–';
+let data = [], shown = '', player = null;
+
+function render() {
+  const want = document.getElementById('filter').value;
+  const list = data.filter(e => !want || e.kind === want);
+  document.getElementById('count').textContent = `${list.length} event${list.length === 1 ? '' : 's'}`;
+  document.getElementById('table').hidden = !list.length;
+  const msg = document.getElementById('msg');
+  msg.hidden = !!list.length;
+  msg.textContent = 'No events saved yet.';
+  const body = document.getElementById('rows');
+  body.textContent = '';
+  for (const e of list) {
+    const tr = body.insertRow();
+    const cell = (text, cls) => { const td = tr.insertCell(); td.textContent = text; if (cls) td.className = cls; return td; };
+    cell(e.id);
+    cell(e.saved_at);
+    cell(LABEL[e.kind] || e.kind, e.kind);
+    cell(num(e.rel_e, 2));
+    cell(num(e.rel_n, 2));
+    cell(e.nodes_used ? `${e.num_nodes} (${e.nodes_used.map(short).join(', ')})` : e.kind === 'fallback' ? `shown at ${e.source}` : '–');
+    cell(num(e.fit_error_m, 2));
+    cell(typeof e.ml_prob === 'number' ? (100 * e.ml_prob).toFixed(1) + '%' : '–');
+    cell(num(e.delay_s, 1));
+    const audio = cell('');
+    for (const n of e.clips) {
+      const b = document.createElement('button');
+      b.className = 'play';
+      b.textContent = '▶ ' + short(n);
+      b.title = `Play the audio from ${n}`;
+      b.onclick = () => {
+        if (player) player.pause();
+        player = new Audio(`/history/audio/${e.id}/${encodeURIComponent(n)}.wav`);
+        player.play().catch(() => {});
+      };
+      audio.appendChild(b);
+    }
+  }
+}
+
+function load() {
+  fetch('/history/data').then(r => { if (!r.ok) throw new Error(); return r.json(); }).then(d => {
+    const key = JSON.stringify(d.map(e => [e.id, e.clips.length]));
+    data = d;
+    if (key !== shown) { shown = key; render(); }
+  }).catch(() => {
+    if (data.length) return;
+    document.getElementById('msg').hidden = false;
+    document.getElementById('msg').textContent = 'The history could not be loaded.';
+  });
+}
+document.getElementById('filter').onchange = render;
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

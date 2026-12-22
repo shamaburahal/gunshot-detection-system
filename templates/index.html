@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gunshot Detection Dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',sans-serif; background:#0f1117; color:#e0e0e0; height:100vh; display:flex; flex-direction:column; }
+  header { background:#1a1d27; border-bottom:1px solid #2a2d3a; padding:12px 20px; display:flex; align-items:center; gap:16px; }
+  header h1 { font-size:16px; font-weight:600; color:#fff; }
+  #status-dot { width:10px; height:10px; border-radius:50%; background:#22c55e; animation:pulse 2s infinite; flex-shrink:0; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+  #event-count { margin-left:auto; font-size:13px; color:#888; }
+  .main { display:flex; flex:1; overflow:hidden; }
+  #map { flex:1; }
+  .sidebar { width:320px; background:#1a1d27; border-left:1px solid #2a2d3a; display:flex; flex-direction:column; overflow:hidden; }
+  .sidebar-header { padding:14px 16px; border-bottom:1px solid #2a2d3a; display:flex; justify-content:space-between; align-items:center; }
+  .sidebar-header span { font-size:13px; font-weight:600; color:#ccc; text-transform:uppercase; letter-spacing:0.8px; }
+  #clear-btn { font-size:11px; background:#2a2d3a; border:none; color:#888; padding:4px 10px; border-radius:4px; cursor:pointer; }
+  #clear-btn:hover { color:#e05c5c; }
+  #event-list { flex:1; overflow-y:auto; }
+  .event-card { padding:12px 16px; border-bottom:1px solid #22253a; cursor:pointer; transition:background 0.15s; }
+  .event-card:hover { background:#22253a; }
+  .event-card.new { animation:flash 0.8s ease; }
+  @keyframes flash { 0%{background:#3a1a1a} 100%{background:transparent} }
+  .event-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+  .node-badge { font-size:11px; font-weight:600; background:#2d3a5a; color:#7eb8f7; padding:2px 8px; border-radius:10px; }
+  .event-coords { font-size:12px; color:#666; margin-bottom:3px; font-family:monospace; }
+  .event-time { font-size:11px; color:#555; }
+  .stats { padding:12px 16px; border-top:1px solid #2a2d3a; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .stat { text-align:center; }
+  .stat-val { font-size:20px; font-weight:700; color:#7eb8f7; }
+  .stat-lbl { font-size:10px; color:#555; text-transform:uppercase; letter-spacing:0.5px; margin-top:2px; }
+  #node-list { border-bottom:1px solid #2a2d3a; }
+  .node-row { display:flex; align-items:center; gap:8px; padding:8px 16px; border-bottom:1px solid #22253a; font-size:12px; cursor:pointer; }
+  .node-row:last-child { border-bottom:none; }
+  .node-row:hover { background:#22253a; }
+  .node-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+  .node-name { font-weight:600; color:#ccc; min-width:56px; }
+  .node-info { color:#666; font-family:monospace; font-size:11px; }
+  .spk-btn { margin-left:auto; background:#2a2d3a; border:none; border-radius:4px; padding:2px 6px; font-size:13px; cursor:pointer; }
+  .spk-btn:hover:not(:disabled) { background:#2d3a5a; }
+  .spk-btn:disabled { opacity:0.3; cursor:default; }
+  .spk-btn.playing { background:#1e4d2b; }
+  .spk-btn + .spk-btn { margin-left:4px; }
+  .spk-btn.live-on { background:#7f1d1d; }
+  .node-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+  .node-info2 { color:#555; font-family:monospace; font-size:10px; }
+  .node-info2 .bad { color:#f87171; }
+  #sync-btn { font-size:11px; background:#2a2d3a; border:none; color:#7eb8f7; padding:4px 10px; border-radius:4px; cursor:pointer; }
+  #sync-btn:hover { background:#2d3a5a; }
+  .hdr-btn { font-size:11px; background:#2a2d3a; border:none; color:#7eb8f7; padding:4px 10px; border-radius:4px; cursor:pointer; }
+  .hdr-btn:hover { background:#2d3a5a; }
+  .hdr-btn.locked { background:#7c2d12; color:#fed7aa; }
+  #sync-box { display:none; padding:8px 16px; font-size:12px; border-bottom:1px solid #2a2d3a; color:#ccc; background:#1e2233; }
+  #sync-box.ok { color:#4ade80; } #sync-box.fail { color:#f87171; }
+  .event-detail { font-size:11px; color:#666; margin-bottom:3px; }
+  .node-empty { padding:10px 16px; font-size:12px; color:#555; }
+  .leaflet-tooltip.node-label { background:#1a1d27; color:#7eb8f7; border:1px solid #2d3a5a; font-size:11px; font-weight:600; padding:1px 6px; box-shadow:none; }
+  .leaflet-tooltip.node-label::before { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div id="status-dot"></div>
+  <h1>Gunshot Detection — Live Dashboard</h1>
+  <span id="event-count">0 events</span>
+</header>
+<div class="main">
+  <div id="map"></div>
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <span>Nodes</span>
+      <span style="display:flex;gap:6px">
+        <button id="lock-btn" class="hdr-btn" onclick="toggleLock()">Lock node_0</button>
+        <button id="sync-btn" onclick="toggleSync()">Sync clocks</button>
+      </span>
+    </div>
+    <div id="sync-box"></div>
+    <div id="node-list"><div class="node-empty">Waiting for nodes…</div></div>
+    <div class="sidebar-header">
+      <span>Detection log</span>
+      <span style="display:flex;gap:6px">
+        <button class="hdr-btn" onclick="window.open('/history')">History</button>
+        <button id="clear-btn" onclick="clearEvents()" title="Clears the map only. Saved history is kept.">Clear</button>
+      </span>
+    </div>
+    <div id="event-list"></div>
+    <div class="stats">
+      <div class="stat"><div class="stat-val" id="s-total">0</div><div class="stat-lbl">Total</div></div>
+      <div class="stat"><div class="stat-val" id="s-nodes">0</div><div class="stat-lbl">Nodes online</div></div>
+    </div>
+  </div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map', {maxZoom: 23}).setView([32.1133, 34.8044], 19);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution:'© OpenStreetMap', maxZoom: 23, maxNativeZoom: 19
+}).addTo(map);
+
+const shotIcon = L.divIcon({
+  className:'',
+  html:'<div style="width:16px;height:16px;border-radius:50%;background:#ef4444;border:3px solid #fff;box-shadow:0 0 8px #ef4444aa"></div>',
+  iconSize:[16,16], iconAnchor:[8,8]
+});
+
+let allEvents = [];
+let shownIds = new Set();
+const shotMarkers = [];
+
+function addEvent(ev) {
+  const id = ev.node_id + ev.timestamp;
+  if (shownIds.has(id)) return;
+  shownIds.add(id);
+  allEvents.push(ev);
+
+  const used = Array.isArray(ev.nodes_used) ? ev.nodes_used.join(', ') : '';
+  const fit = (typeof ev.fit_error_m === 'number') ? `${ev.fit_error_m.toFixed(2)} m` : '';
+  const marker = L.marker(shotLatLng(ev), {icon: shotIcon})
+    .addTo(map)
+    .bindPopup(`<b style="color:#ef4444">Gunshot detected</b><br>
+      Source: ${ev.node_id}<br>
+      ${used ? `Nodes used: ${used}<br>` : ''}${fit ? `Fit error: ${fit}<br>` : ''}
+      Time: ${ev.timestamp}`);
+  marker._ev = ev;
+  shotMarkers.push(marker);
+  map.panTo(shotLatLng(ev));
+
+  const card = document.createElement('div');
+  card.className = 'event-card new';
+  card.innerHTML = `
+    <div class="event-top">
+      <span class="node-badge">${ev.node_id}</span>
+    </div>
+    <div class="event-coords">${ev.lat.toFixed(6)}, ${ev.lon.toFixed(6)}</div>
+    ${used ? `<div class="event-detail">${ev.num_nodes} nodes (${used})${fit ? ' · fit error ' + fit : ''}</div>` : ''}
+    <div class="event-time">${ev.timestamp}</div>`;
+  card.onclick = () => map.panTo(shotLatLng(ev));
+  const list = document.getElementById('event-list');
+  list.insertBefore(card, list.firstChild);
+
+  document.getElementById('event-count').textContent = allEvents.length + ' events';
+  document.getElementById('s-total').textContent = allEvents.length;
+}
+
+// Pins are locked to their anchor node (node_0): drawn at the anchor's current
+// position plus the offset measured when the shot was located.
+const anchorPos = {};
+function shotLatLng(ev) {
+  const a = anchorPos[ev.anchor];
+  if (!a || typeof ev.rel_e !== 'number' || typeof ev.rel_n !== 'number') return [ev.lat, ev.lon];
+  const lat = a[0] + ev.rel_n / 111195;
+  const lon = a[1] + ev.rel_e / (111195 * Math.cos(a[0] * Math.PI / 180));
+  return [lat, lon];
+}
+function moveShots() {
+  for (const m of shotMarkers) m.setLatLng(shotLatLng(m._ev));
+}
+
+// ── Live node positions ──────────────────────────────────────────────────────
+const NODE_OFFLINE_SEC = 15;
+const nodeMarkers = {};
+let mapFitted = false;
+
+// blue = live, amber = showing last known position (GPS fix lost), gray = offline
+function nodeColor(online, gps) {
+  if (!online) return '#6b7280';
+  return gps === 'LAST' ? '#f59e0b' : '#3b82f6';
+}
+
+function nodeIcon(c) {
+  return L.divIcon({
+    className:'',
+    html:`<div style="width:14px;height:14px;transform:rotate(45deg);background:${c};border:2px solid #fff;box-shadow:0 0 6px ${c}aa"></div>`,
+    iconSize:[14,14], iconAnchor:[7,7]
+  });
+}
+
+function renderNodes(list) {
+  list.sort((a, b) => a.node_id.localeCompare(b.node_id));
+  const box = document.getElementById('node-list');
+  box.innerHTML = '';
+  if (!list.length) {
+    box.innerHTML = '<div class="node-empty">Waiting for nodes…</div>';
+  }
+
+  const placed = [];
+  let online = 0;
+  // Clock check: each node's clock vs the Pi, relative to the median node
+  // (removes the shared network delay). A slip of a whole second shows here.
+  const errs = list.filter(n => n.age < NODE_OFFLINE_SEC && typeof n.clock_err_ms === 'number')
+                   .map(n => n.clock_err_ms).sort((a, b) => a - b);
+  const medErr = errs.length ? errs[Math.floor(errs.length / 2)] : 0;
+  for (const n of list) {
+    const isOn = n.age < NODE_OFFLINE_SEC;
+    if (isOn) online++;
+    const hasPos = typeof n.lat === 'number' && typeof n.lon === 'number';
+
+    if (hasPos) {
+      placed.push([n.lat, n.lon]);
+      const color = nodeColor(isOn, n.gps);
+      let m = nodeMarkers[n.node_id];
+      if (!m) {
+        m = L.marker([n.lat, n.lon], {icon: nodeIcon(color), zIndexOffset: -100})
+          .addTo(map)
+          .bindTooltip(n.node_id, {permanent:true, direction:'top', offset:[0,-8], className:'node-label'});
+        m._color = color;
+        nodeMarkers[n.node_id] = m;
+      } else {
+        m.setLatLng([n.lat, n.lon]);
+        if (m._color !== color) { m.setIcon(nodeIcon(color)); m._color = color; }
+      }
+    }
+
+    const row = document.createElement('div');
+    row.className = 'node-row';
+    const dot = document.createElement('span');
+    dot.className = 'node-dot';
+    dot.style.background = isOn ? '#22c55e' : '#6b7280';
+    const name = document.createElement('span');
+    name.className = 'node-name';
+    name.textContent = n.node_id;
+    const text = document.createElement('span');
+    text.className = 'node-text';
+    const info = document.createElement('span');
+    info.className = 'node-info';
+    const gps = hasPos ? `GPS ${n.gps || 'OK'}` : 'no GPS';
+    const cal = n.calib ? ` · ${n.calib}` : '';
+    info.textContent = `${gps} · PPS ${n.pps ? 'OK' : '--'}${cal} · ${isOn ? Math.round(n.age) + 's ago' : 'offline'}`;
+    const info2 = document.createElement('span');
+    info2.className = 'node-info2';
+    const parts = [];
+    if (typeof n.clock_err_ms === 'number') {
+      const d = n.clock_err_ms - medErr;
+      const bad = Math.abs(d) > 300;
+      parts.push(`<span class="${bad ? 'bad' : ''}">clock ${d >= 0 ? '+' : ''}${Math.round(d)} ms${bad ? ' OUT OF SYNC' : ''}</span>`);
+    }
+    if (typeof n.sync_ms === 'number') parts.push(`sync ${n.sync_ms >= 0 ? '+' : ''}${n.sync_ms.toFixed(2)} ms`);
+    if (typeof n.vol === 'number') parts.push(`vol ${n.vol}/${n.thr || '?'}`);
+    if (n.audio === false) parts.push('<span class="bad">audio starting</span>');
+    info2.innerHTML = parts.join(' · ');
+    text.append(info, info2);
+    const spk = document.createElement('button');
+    spk.className = 'spk-btn';
+    spk.textContent = '🔊';
+    if (n.audio_time) {
+      const ago = Math.max(0, Math.round(Date.now() / 1000 - n.audio_time));
+      spk.title = `Play last sound from ${n.node_id} (${ago}s ago)`;
+      spk.onclick = (e) => { e.stopPropagation(); playClip(n.node_id, n.audio_time); };
+    } else {
+      spk.disabled = true;
+      spk.title = 'No sound recorded yet';
+    }
+    if (playing === n.node_id) spk.classList.add('playing');
+    const lv = document.createElement('button');
+    lv.className = 'spk-btn' + (live.node === n.node_id ? ' live-on' : '');
+    lv.textContent = live.node === n.node_id ? '⏹' : '🎧';
+    lv.title = live.node === n.node_id ? `Stop listening to ${n.node_id}` : `Listen live to ${n.node_id}`;
+    lv.disabled = !isOn;
+    lv.onclick = (e) => { e.stopPropagation(); toggleLive(n.node_id); };
+    row.append(dot, name, text, spk, lv);
+    if (hasPos) row.onclick = () => map.panTo([n.lat, n.lon]);
+    box.appendChild(row);
+  }
+
+  document.getElementById('s-nodes').textContent = online;
+  for (const n of list) {
+    if (typeof n.lat === 'number' && typeof n.lon === 'number') anchorPos[n.node_id] = [n.lat, n.lon];
+  }
+  const n0 = list.find(n => n.node_id === 'node_0');
+  anchorLocked = !!(n0 && n0.anchor_locked);
+  const lb = document.getElementById('lock-btn');
+  lb.textContent = anchorLocked ? '🔒 node_0 locked' : 'Lock node_0';
+  lb.title = anchorLocked ? 'Click to follow live GPS again' : 'Freeze node_0 (and the layout) where it is now';
+  lb.classList.toggle('locked', anchorLocked);
+  moveShots();
+
+  if (!mapFitted && placed.length && allEvents.length === 0) {
+    map.fitBounds(placed, {padding:[60,60], maxZoom:21});
+    mapFitted = true;
+  }
+}
+
+let player = null, playing = null;
+function playClip(nodeId, t) {
+  if (player) player.pause();
+  player = new Audio(`/audio/${encodeURIComponent(nodeId)}.wav?t=${t}`);
+  playing = nodeId;
+  player.onended = player.onerror = () => { playing = null; };
+  player.play().catch(() => { playing = null; });
+}
+
+// ── Live listening ───────────────────────────────────────────────────────────
+const live = {node: null, after: -1, ctx: null, playAt: 0, timer: null, gain: 1, busy: false};
+
+function toggleLive(nodeId) {
+  const was = live.node;
+  stopLive();
+  if (was === nodeId) return;
+  // AudioContext must be created inside the click (browser autoplay rules).
+  live.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  live.node = nodeId; live.after = -1; live.playAt = 0; live.gain = 1;
+  fetch(`/live/${encodeURIComponent(nodeId)}/start`, {method: 'POST'})
+    .then(r => { if (!r.ok) throw new Error('unavailable'); })
+    .catch(() => { alert('Live audio is not available right now.'); stopLive(); });
+  live.timer = setInterval(pullLive, 250);
+  pollNodes();
+}
+
+function stopLive() {
+  if (live.timer) clearInterval(live.timer);
+  if (live.node) fetch(`/live/${encodeURIComponent(live.node)}/stop`, {method: 'POST'}).catch(() => {});
+  if (live.ctx) live.ctx.close().catch(() => {});
+  live.node = null; live.ctx = null; live.timer = null;
+  pollNodes();
+}
+
+function pullLive() {
+  if (!live.node || live.busy) return;
+  live.busy = true;
+  const node = live.node;
+  fetch(`/live/${encodeURIComponent(node)}/chunks?after=${live.after}`)
+    .then(r => r.json())
+    .then(d => {
+      if (live.node !== node || !live.ctx) return;
+      for (const c of d.chunks) {
+        live.after = c.seq;
+        const bin = atob(c.pcm);
+        const n = bin.length >> 1;
+        const buf = live.ctx.createBuffer(1, n, c.fs);
+        const out = buf.getChannelData(0);
+        let peak = 1;
+        for (let i = 0; i < n; i++) {
+          let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+          if (v >= 32768) v -= 65536;
+          out[i] = v;
+          const a = Math.abs(v); if (a > peak) peak = a;
+        }
+        // Automatic volume: quick to turn down on loud sounds, slow to turn up.
+        const target = Math.min(0.7 / peak, 0.02);
+        live.gain = target < live.gain ? target : live.gain + (target - live.gain) * 0.05;
+        for (let i = 0; i < n; i++) out[i] = Math.max(-1, Math.min(1, out[i] * live.gain));
+        const src = live.ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(live.ctx.destination);
+        const now = live.ctx.currentTime;
+        if (live.playAt < now + 0.05 || live.playAt > now + 2) live.playAt = now + 0.4;
+        src.start(live.playAt);
+        live.playAt += n / c.fs;
+      }
+    })
+    .catch(() => {})
+    .finally(() => { live.busy = false; });
+}
+
+// ── node_0 position lock ─────────────────────────────────────────────────────
+let anchorLocked = false;
+function toggleLock() {
+  const action = anchorLocked ? 'unlock' : 'lock';
+  if (action === 'unlock' && !confirm('Unlock node_0? It will follow live GPS again.')) return;
+  fetch(`/anchor/${action}`, {method: 'POST'})
+    .then(r => { if (!r.ok) throw new Error(); })
+    .then(() => setTimeout(pollNodes, 1500))
+    .catch(() => alert('Could not reach the server.'));
+}
+
+// ── Clock sync ───────────────────────────────────────────────────────────────
+let syncArmed = false;
+
+function toggleSync() {
+  if (syncArmed) {
+    fetch('/sync/cancel', {method: 'POST'}).then(pollSync);
+    return;
+  }
+  if (!confirm('Sync clocks:\n\nAfter you press OK, stand in the MIDDLE of the 4 nodes and clap ONCE, loudly.\nAll 4 nodes must hear it.')) return;
+  fetch('/sync/start', {method: 'POST'})
+    .then(r => { if (!r.ok) throw new Error(); })
+    .then(pollSync)
+    .catch(() => alert('Could not start sync — is the server running?'));
+}
+
+function pollSync() {
+  fetch('/sync/status').then(r => r.json()).then(s => {
+    syncArmed = s.armed;
+    const box = document.getElementById('sync-box');
+    const btn = document.getElementById('sync-btn');
+    btn.textContent = s.armed ? 'Cancel sync' : 'Sync clocks';
+    box.className = '';
+    if (s.armed) {
+      box.style.display = 'block';
+      box.textContent = s.result && !s.result.ok
+        ? `✗ ${s.result.msg} (${s.seconds_left}s left)`
+        : `Waiting for one clap in the middle… (${s.seconds_left}s left)`;
+      if (s.result && !s.result.ok) box.className = 'fail';
+    } else if (s.result && s.result.ok) {
+      box.style.display = 'block';
+      box.className = 'ok';
+      box.textContent = '✓ Synced: ' + Object.entries(s.result.offsets_ms)
+        .sort().map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${v.toFixed(2)} ms`).join(', ');
+    } else {
+      box.style.display = 'none';
+    }
+  }).catch(() => {});
+}
+
+function pollNodes() {
+  fetch('/nodes').then(r => r.json()).then(renderNodes).catch(() => {});
+}
+
+// Poll server every 2 seconds instead of SSE (works on all platforms)
+function poll() {
+  fetch('/events/history')
+    .then(r => r.json())
+    .then(data => {
+      data.reverse().forEach(addEvent);
+      document.getElementById('status-dot').style.background = '#22c55e';
+    })
+    .catch(() => {
+      document.getElementById('status-dot').style.background = '#ef4444';
+    });
+}
+
+function clearEvents() {
+  fetch('/events/clear', {method:'POST'}).then(() => {
+    allEvents = []; shownIds.clear();
+    shotMarkers.forEach(m => map.removeLayer(m));
+    shotMarkers.length = 0;
+    document.getElementById('event-list').innerHTML = '';
+    document.getElementById('event-count').textContent = '0 events';
+    document.getElementById('s-total').textContent = '0';
+  });
+}
+
+poll();
+pollNodes();
+pollSync();
+setInterval(poll, 2000);
+setInterval(pollNodes, 1000);
+setInterval(pollSync, 1000);
+</script>
+</body>
+</html>
