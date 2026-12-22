@@ -1,7 +1,9 @@
 # Gunshot Detection and Localization System Using Acoustic Sensors
 
 Final project no. 3511, School of Electrical and Computer Engineering, Tel Aviv University.
-Students: Sham Abu Rahal, Laian Hawwa. Supervisor: Asi Barak.
+Supervisor: Asi Barak.
+
+**Authors:** [Sham Abu Rahal](https://github.com/shamaburahal) and [Laian Hawwa](https://github.com/laianhawwa)
 
 Four low-cost sensor nodes listen for impulsive sounds. A Raspberry Pi matches the audio of all nodes, calculates the position of the source, shows it on a live map and saves every event in a database.
 
